@@ -58,4 +58,4 @@ def make_app(index):
 
 
 if __name__ == "__main__":
-    make_app(StyleIndex.load("fashion", backend="faiss")).launch(allowed_paths=[str(DATA)])
+    make_app(StyleIndex.load("fashion", backend="faiss-hnsw")).launch(allowed_paths=[str(DATA)])
