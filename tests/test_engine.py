@@ -62,3 +62,25 @@ def test_evaluation():
     idx = make_index()
     assert image_precision(idx, "baseColour") == 1.0
     assert text_precision(idx) == 1.0
+
+
+def test_stores_agree_with_numpy():
+    from vectorstore import FaissStore, NumpyStore
+    rng = np.random.default_rng(1)
+    vecs = normalize(rng.standard_normal((300, 32)))
+    q = normalize(rng.standard_normal(32))
+    ids_np, _ = NumpyStore(vecs).search(q, 10)
+    ids_flat, _ = FaissStore(vecs, "flat").search(q, 10)
+    assert list(ids_np) == list(ids_flat)
+    ids_hnsw, _ = FaissStore(vecs, "hnsw").search(q, 10)
+    assert len(set(ids_np) & set(ids_hnsw)) >= 8
+
+
+def test_search_works_with_faiss_and_filters():
+    from vectorstore import FaissStore
+    idx = make_index()
+    idx.store = FaissStore(idx.vectors, "flat")
+    assert set(idx.search(text="red", k=6)["baseColour"]) == {"red"}
+    women = idx.search(text="red", k=3, filters={"gender": "Women"})
+    assert len(women) == 3 and set(women["gender"]) == {"Women"}
+    assert idx.search(text="red", filters={"gender": "Boys"}).empty

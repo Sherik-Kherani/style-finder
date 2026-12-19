@@ -5,6 +5,8 @@ import numpy as np
 import pandas as pd
 from PIL import Image, ImageOps
 
+from vectorstore import NumpyStore, make_store
+
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 FILTERS = ("gender", "articleType", "baseColour")
@@ -77,47 +79,62 @@ def crop_region(img, region):
     return img
 
 
-def zscore(x):
-    return (x - x.mean()) / (x.std() + 1e-8)
-
 
 class StyleIndex:
-    def __init__(self, catalog, vectors, encoder):
+    def __init__(self, catalog, vectors, encoder, store=None):
         if len(catalog) != len(vectors):
             raise ValueError("Catalogue and vectors differ in length. Re-run build_index.py")
         self.catalog = catalog.reset_index(drop=True)
         self.vectors = vectors
         self.encoder = encoder
+        self.store = store or NumpyStore(vectors)
+        # A fixed sample of the catalogue, used to standardise scores cheaply (see search)
+        rng = np.random.default_rng(0)
+        self.sample = rng.choice(len(vectors), min(2000, len(vectors)), replace=False)
 
     @classmethod
-    def load(cls, model="b32", encoder=None, data=DATA):
+    def load(cls, model="b32", backend="numpy", encoder=None, data=DATA):
         catalog = pd.read_csv(data / "catalog.csv").fillna("")
         vectors = np.load(data / f"vectors_{model}.npy")
-        return cls(catalog, vectors, encoder or ClipEncoder(MODELS[model]))
+        return cls(catalog, vectors, encoder or ClipEncoder(MODELS[model]),
+                   make_store(backend, vectors))
 
     def search(self, image=None, text="", image_weight=0.6, k=8, filters=None):
         text = (text or "").strip()
-        parts = []  # (weight, similarity to every catalogue item)
+        queries = []  # (weight, query vector)
         if image is not None:
-            q = self.encoder.images([load_image(image)])[0]
-            parts.append((image_weight, self.vectors @ q))
+            queries.append((image_weight, self.encoder.images([load_image(image)])[0]))
         if text:
-            q = self.encoder.text([text])[0]
-            parts.append((1 - image_weight if image is not None else 1.0, self.vectors @ q))
-        if not parts:
+            queries.append((1 - image_weight if image is not None else 1.0,
+                            self.encoder.text([text])[0]))
+        if not queries:
             raise ValueError("Give an image, a description, or both.")
-
-        if len(parts) == 1:
-            scores = parts[0][1]
-        else:
-            # Image-image cosines run much higher than text-image ones, so
-            # standardise each before mixing or the text would barely count.
-            scores = sum(w * zscore(s) for w, s in parts)
 
         mask = np.ones(len(self.catalog), dtype=bool)
         for column, value in (filters or {}).items():
             if value and value != "Any" and column in self.catalog:
                 mask &= (self.catalog[column] == value).to_numpy()
-        ids = np.flatnonzero(mask)
-        best = ids[np.argsort(-scores[ids], kind="stable")[:k]]
-        return self.catalog.iloc[best].assign(score=scores[best])
+
+        # 1) Ask the vector store for the best n candidates per query.
+        #    Filters are applied afterwards, so widen the search until enough candidates pass.
+        n = max(50, k * 10)
+        while True:
+            found = np.unique(np.concatenate([self.store.search(q, n)[0] for _, q in queries]))
+            candidates = found[mask[found]]
+            if len(candidates) >= k or n >= len(self.catalog):
+                break
+            n *= 4
+
+        # 2) Score only the candidates exactly, then mix the scores.
+        scores = np.zeros(len(candidates))
+        for weight, q in queries:
+            s = self.vectors[candidates] @ q
+            if len(queries) > 1:
+                # Image-image cosines run higher than text-image ones, so standardise
+                # each (using a catalogue sample) before mixing.
+                ref = self.vectors[self.sample] @ q
+                s = (s - ref.mean()) / (ref.std() + 1e-8)
+            scores += weight * s
+        order = np.argsort(-scores, kind="stable")[:k]
+        best = candidates[order]
+        return self.catalog.iloc[best].assign(score=scores[order])

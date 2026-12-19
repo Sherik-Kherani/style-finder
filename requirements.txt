@@ -6,3 +6,4 @@ pillow
 gradio
 requests
 torch
+faiss-cpu
