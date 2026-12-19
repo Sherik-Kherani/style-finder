@@ -1,0 +1,8 @@
+sentence-transformers
+datasets
+numpy
+pandas
+pillow
+gradio
+requests
+torch

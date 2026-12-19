@@ -1,0 +1,61 @@
+"""Gradio UI. Run: python app.py"""
+from urllib.parse import quote_plus
+
+import gradio as gr
+
+from engine import DATA, FILTERS, StyleIndex, crop_region, load_image
+from stylist import advise
+
+
+def shop_links(matches):
+    lines = ["### Find it online"]
+    for n, name in enumerate(matches["productDisplayName"].head(5), 1):
+        q = quote_plus(str(name))
+        lines.append(f"{n}. {name}: [Amazon](https://www.amazon.in/s?k={q}) · "
+                     f"[Google Shopping](https://www.google.com/search?tbm=shop&q={q})")
+    return "\n".join(lines)
+
+
+def make_app(index):
+    def run(image, text, region, weight, k, use_ai, *chosen):
+        if image is None and not (text or "").strip():
+            raise gr.Error("Upload a photo, type a description, or both.")
+        if image is not None:
+            image = crop_region(load_image(image), region)
+        matches = index.search(image, text, weight, int(k), dict(zip(FILTERS, chosen)))
+        if matches.empty:
+            return [], "No items match those filters.", ""
+        gallery = [(str(DATA / r.image), f"{n}. {r.productDisplayName}")
+                   for n, r in enumerate(matches.itertuples(), 1)]
+        advice = advise(text, matches, image) if use_ai else ""
+        return gallery, shop_links(matches), advice
+
+    def options(column):
+        values = index.catalog[column].astype(str) if column in index.catalog else []
+        return ["Any"] + sorted({v for v in values if v})
+
+    with gr.Blocks(title="Style Finder") as demo:
+        gr.Markdown("# Style Finder\nSearch by photo, by words, or both.")
+        with gr.Row():
+            with gr.Column(scale=1):
+                image = gr.Image(type="pil", label="Outfit or item photo")
+                text = gr.Textbox(label="Description", placeholder="navy blue casual shirt")
+                region = gr.Radio(["Whole photo", "Top half", "Bottom half"],
+                                  value="Whole photo", label="Search which part?")
+                weight = gr.Slider(0, 1, 0.6, step=0.05,
+                                   label="Photo vs words (used when both are given)")
+                k = gr.Slider(4, 20, 8, step=1, label="Results")
+                chosen = [gr.Dropdown(options(c), value="Any", label=c) for c in FILTERS]
+                use_ai = gr.Checkbox(label="Ask the AI stylist")
+                button = gr.Button("Find my style", variant="primary")
+            with gr.Column(scale=2):
+                gallery = gr.Gallery(label="Matches", columns=4, height="auto")
+                advice = gr.Markdown()
+                links = gr.Markdown()
+        button.click(run, [image, text, region, weight, k, use_ai, *chosen],
+                     [gallery, links, advice])
+    return demo
+
+
+if __name__ == "__main__":
+    make_app(StyleIndex.load("fashion")).launch(allowed_paths=[str(DATA)])
