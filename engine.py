@@ -113,7 +113,10 @@ class StyleIndex:
         mask = np.ones(len(self.catalog), dtype=bool)
         for column, value in (filters or {}).items():
             if value and value != "Any" and column in self.catalog:
-                mask &= (self.catalog[column] == value).to_numpy()
+                if isinstance(value, (list, tuple, set)):      # any of several values
+                    mask &= self.catalog[column].isin(list(value)).to_numpy()
+                else:
+                    mask &= (self.catalog[column] == value).to_numpy()
 
         # 1) Ask the vector store for the best n candidates per query.
         #    Filters are applied afterwards, so widen the search until enough candidates pass.

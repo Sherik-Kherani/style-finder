@@ -1,9 +1,9 @@
 transformers
+torch
+faiss-cpu
 datasets
 numpy
 pandas
 pillow
 gradio
 requests
-torch
-faiss-cpu

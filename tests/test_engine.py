@@ -84,3 +84,51 @@ def test_search_works_with_faiss_and_filters():
     women = idx.search(text="red", k=3, filters={"gender": "Women"})
     assert len(women) == 3 and set(women["gender"]) == {"Women"}
     assert idx.search(text="red", filters={"gender": "Boys"}).empty
+
+
+def test_list_filter():
+    idx = make_index()
+    idx.catalog["articleType"] = ["shirt", "jeans"] * 9
+    got = idx.search(text="red", k=3, filters={"articleType": ["jeans", "shoes"]})
+    assert set(got["articleType"]) == {"jeans"}
+
+
+def test_crops_from_labels():
+    from garments import crops_from_labels
+    ids = {0: "Background", 4: "Upper-clothes", 6: "Pants", 9: "Left-shoe", 10: "Right-shoe", 14: "Left-arm"}
+    labels = np.zeros((100, 60), int)
+    labels[10:40, 10:50] = 4                 # shirt
+    labels[40:90, 20:40] = 6                 # pants
+    labels[90:96, 10:18] = 9                 # left shoe
+    labels[90:96, 40:48] = 10                # right shoe
+    labels[10:40, 0:5] = 14                  # arm (not clothing: ignored)
+    labels[0:1, 0:2] = 6                     # tiny speck of "pants": below min_area, but merged
+    img = Image.new("RGB", (60, 100), (10, 200, 10))
+    items = {i["group"]: i for i in crops_from_labels(img, labels, ids)}
+    assert set(items) == {"Upper body", "Pants", "Shoes"}
+    x0, y0, x1, y1 = items["Shoes"]["box"]
+    assert x0 <= 10 and x1 >= 48                       # one box covers BOTH shoes
+    assert items["Upper body"]["image"].getpixel((0, 0)) in [(255, 255, 255), (10, 200, 10)]
+    tiny = crops_from_labels(img, labels, ids, min_area=0.5)
+    assert tiny == []                                  # everything below the area limit
+
+
+def test_search_outfit_with_fake_detector():
+    from garments import search_outfit
+
+    class FakeDetector:
+        labels = {0: "Background", 4: "Upper-clothes", 6: "Pants"}
+
+        def label_map(self, image):
+            m = np.zeros((image.height, image.width), int)
+            m[: image.height // 2] = 4
+            m[image.height // 2:] = 6
+            return m
+
+    idx = make_index()
+    idx.catalog["articleType"] = "shirt"
+    out = search_outfit(idx, FakeDetector(), swatch("red"), k=2, restrict_types=True)
+    assert [item["group"] for item, _ in out] == ["Upper body", "Pants"] or \
+           {item["group"] for item, _ in out} == {"Upper body", "Pants"}
+    for item, matches in out:
+        assert len(matches) == 2
