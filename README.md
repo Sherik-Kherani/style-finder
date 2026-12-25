@@ -121,20 +121,6 @@ pip install pytest
 python -m pytest -q           # logic tests, no model download needed
 ```
 
-## AI stylist (optional)
-
-Works with any OpenAI-compatible endpoint. For a free local setup with
-[Ollama](https://ollama.com): `ollama pull llava`, then
-
-```bash
-export LLM_BASE_URL=http://localhost:11434/v1
-export LLM_MODEL=llava
-```
-
-On Windows PowerShell use `$env:LLM_BASE_URL="..."`. For a hosted provider, also set
-`LLM_API_KEY`. The prompt tells the model to recommend only the retrieved items; this
-reduces, but does not eliminate, made-up products.
-
 ## Project structure
 
 | File | Purpose |
